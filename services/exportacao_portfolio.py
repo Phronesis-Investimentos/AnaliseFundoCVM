@@ -1,6 +1,6 @@
 import io
 import math
-from datetime import datetime
+from datetime import date, datetime
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -103,10 +103,18 @@ def _montar_aba_portfolio(
     ws["A2"].font = Font(name=fonte_padrao, size=9, italic=True, color="666666")
 
     linha_cabecalho = 4
+    colunas_cotas = (
+        ("Data da cota inicial", "data_inicial", "dd/mm/yyyy"),
+        ("Cota inicial (36m)", "cota_inicial", "0.00000000##"),
+        ("Data da cota final", "data_final", "dd/mm/yyyy"),
+        ("Cota final (referência)", "cota_final", "0.00000000##"),
+    )
     colunas = [
         "CNPJ", "Nome do Fundo", "Rentabilidade (36m)", "Volatilidade (36m)",
         "Peso", "Risk Attribution", "Attribution", "Attribution / Risk",
     ]
+    primeira_coluna_cotas = len(colunas) + 1
+    colunas.extend(titulo for titulo, _, _ in colunas_cotas)
 
     for idx, titulo in enumerate(colunas, start=1):
         celula = ws.cell(row=linha_cabecalho, column=idx, value=titulo)
@@ -194,7 +202,21 @@ def _montar_aba_portfolio(
         if attribution_por_risco is not None:
             cel_attr_risco.font = Font(name=fonte_padrao, size=10)
 
-        for col in range(1, 9):
+        for col, (_, chave, formato) in enumerate(colunas_cotas, start=primeira_coluna_cotas):
+            valor = fundo.get(chave)
+            if chave.startswith("data_"):
+                try:
+                    valor = date.fromisoformat(valor)
+                except (TypeError, ValueError):
+                    valor = None
+            elif not isinstance(valor, (int, float)) or not math.isfinite(valor):
+                valor = None
+            celula = ws.cell(row=linha, column=col, value=valor)
+            celula.number_format = formato
+            celula.font = Font(name=fonte_padrao, size=10)
+            celula.alignment = Alignment(horizontal="center")
+
+        for col in range(1, len(colunas) + 1):
             ws.cell(row=linha, column=col).fill = PatternFill(
                 start_color=zebra, end_color=zebra, fill_type="solid"
             )

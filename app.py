@@ -58,7 +58,9 @@ def comparar():
 
 @app.route("/portfolio")
 def portfolio():
-    return render_template("portfolio.html")
+    return render_template(
+        "portfolio.html", data_referencia=obter_data_referencia().strftime("%Y-%m-%d")
+    )
 
 
 @app.route("/composicao")
@@ -389,6 +391,14 @@ def gerar_portfolio():
     if not fundos_recebidos:
         return jsonify({"erro": "Nenhum fundo informado"}), 400
 
+    try:
+        referencia = pd.Timestamp(data_referencia or obter_data_referencia())
+        if pd.isna(referencia) or referencia.tzinfo is not None:
+            raise ValueError("Data inválida")
+        data_referencia = referencia.strftime("%Y-%m-%d")
+    except (ValueError, TypeError, OverflowError):
+        return jsonify({"erro": "data_referencia inválida"}), 400
+
     # Aceita a lista antiga de CNPJs e o novo formato por fundo:
     # {cnpj: "...", id_subclasse: "..."}. O ID é validado no servidor
     # para impedir que uma requisição calcule uma combinação inexistente.
@@ -410,12 +420,6 @@ def gerar_portfolio():
             return jsonify({"erro": f"Subclasse inválida para o fundo {cnpj}"}), 400
         cnpjs.append(cnpj)
         subclasses[cnpj] = id_subclasse
-
-    if data_referencia:
-        try:
-            pd.Timestamp(data_referencia)
-        except (ValueError, TypeError):
-            return jsonify({"erro": "data_referencia inválida"}), 400
 
     pesos = None
     if pesos_recebidos:
@@ -448,6 +452,7 @@ def gerar_portfolio():
 
     if resultado.empty:
         return jsonify({
+            "data_referencia": data_referencia,
             "fundos": [],
             "correlacao": {},
             "covariancia": {},
@@ -465,6 +470,10 @@ def gerar_portfolio():
             "cnpj": linha["CNPJ_FUNDO"],
             "nome": linha["DENOM_SOCIAL"],
             "id_subclasse": subclasses.get(linha["CNPJ_FUNDO"]),
+            "data_inicial": linha["DATA_INICIAL"].strftime("%Y-%m-%d"),
+            "cota_inicial": float(linha["COTA_INICIAL"]),
+            "data_final": linha["DATA_FINAL"].strftime("%Y-%m-%d"),
+            "cota_final": float(linha["COTA_FINAL"]),
             "rentabilidade_36m": round(linha["RENTABILIDADE"], 2),
             "volatilidade_36m": round(linha["VOLATILIDADE"], 2),
             "risco_atribuido": (
@@ -501,6 +510,7 @@ def gerar_portfolio():
     )
 
     return jsonify({
+        "data_referencia": data_referencia,
         "fundos": fundos_json,
         "correlacao": correlacao_json,
         "covariancia": covariancia_json,

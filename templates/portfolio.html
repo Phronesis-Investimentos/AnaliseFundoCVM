@@ -143,9 +143,9 @@
                     <label for="portfolio_data_referencia" class="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-2">Data de Referência</label>
                     <div class="relative">
                         <i class="ph ph-calendar-blank absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
-                        <input type="date" id="portfolio_data_referencia" class="w-full bg-gray-50 dark:bg-black/50 border border-gray-200 dark:border-white/10 rounded-xl py-3 pl-12 pr-4 text-gray-900 dark:text-white text-sm focus:outline-none focus:border-neon focus:ring-1 focus:ring-neon transition-all custom-calendar-icon">
+                        <input type="date" id="portfolio_data_referencia" value="{{ data_referencia }}" class="w-full bg-gray-50 dark:bg-black/50 border border-gray-200 dark:border-white/10 rounded-xl py-3 pl-12 pr-4 text-gray-900 dark:text-white text-sm focus:outline-none focus:border-neon focus:ring-1 focus:ring-neon transition-all custom-calendar-icon">
                     </div>
-                    <p class="text-[11px] text-gray-500 mt-1.5">Se não for dia útil, usamos o último pregão disponível anterior.</p>
+                    <p class="text-[11px] text-gray-500 mt-1.5">Cada fundo usa a última cota disponível até a data de referência, com limite em D-1.</p>
                 </div>
             </div>
 
@@ -196,7 +196,7 @@
                 </div>
                 <div class="flex items-center gap-4">
                     <span class="text-xs text-gray-500 whitespace-nowrap" id="portfolio_resultado_contagem"></span>
-                    <button id="btn_exportar_portfolio" class="flex items-center gap-2 bg-surface hover:bg-surfaceHover text-gray-900 dark:text-white px-4 py-2 rounded-xl transition-all border border-gray-200 dark:border-white/10 text-sm magnetic-btn whitespace-nowrap">
+                    <button id="btn_exportar_portfolio" class="flex items-center gap-2 bg-surface hover:bg-surfaceHover text-gray-900 dark:text-white px-4 py-2 rounded-xl transition-all border border-gray-200 dark:border-white/10 text-sm magnetic-btn whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed">
                         <i class="ph ph-file-xls"></i>
                         <span class="hidden sm:inline">Exportar Excel</span>
                     </button>
@@ -204,6 +204,7 @@
                 <div class="portfolio-cenarios" id="portfolio_cenarios"></div>
             </div>
 
+            <p id="portfolio_aviso_referencia" role="status" class="hidden px-6 pb-4 text-sm text-amber-700 dark:text-amber-300">A data mudou. Clique em Gerar Portfólio para recalcular.</p>
             <div class="portfolio-tabela-wrapper rounded-2xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 m-4 mt-0">
                 <table class="portfolio-tabela w-full text-left text-sm">
                     <thead class="bg-gray-100 dark:bg-white/5 border-b border-gray-200 dark:border-white/10">

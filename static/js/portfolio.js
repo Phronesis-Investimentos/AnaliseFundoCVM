@@ -134,9 +134,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const carteirasModalVazio = document.getElementById('carteiras_modal_vazio');
     const btnFecharModalCarteiras = document.getElementById('btn_fechar_modal_carteiras');
 
-    // Data de referência padrão: mês atual
-    inputDataReferencia.value = new Date().toISOString().slice(0, 10);
-
     const normalizarCnpj = (cnpj) => String(cnpj).replace(/\D/g, '');
     const formatarCnpj = (cnpj) => cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
 
@@ -535,8 +532,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
-            // Gera o portfólio direto, com a data de hoje (informações
-            // mais recentes), igual clicar em "Gerar Portfólio".
+            // Usa a referência selecionada, como no botão Gerar Portfólio.
             const resultado = await chamarApiPortfolio(fundosPortfolio, inputDataReferencia.value);
             ultimoResultado = resultado;
             renderizarPortfolio(resultado);
@@ -565,6 +561,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tabelaCorrelacao = document.getElementById('tabela_correlacao');
     const tabelaCovariancia = document.getElementById('tabela_covariancia');
     const contagemResultado = document.getElementById('portfolio_resultado_contagem');
+    const avisoReferencia = document.getElementById('portfolio_aviso_referencia');
     const somaPesosBox = document.getElementById('portfolio_soma_pesos');
     const somaPesosValor = document.getElementById('portfolio_soma_pesos_valor');
     const btnDistribuirIgual = document.getElementById('btn_distribuir_pesos_igual');
@@ -577,6 +574,16 @@ document.addEventListener("DOMContentLoaded", () => {
     let ultimoResultado = { fundos: [], correlacao: {} };
     let cenariosPortfolio = [];
     let indiceCenarioAtivo = 0;
+
+    function atualizarAvisoReferencia() {
+        const dataSelecionada = inputDataReferencia.value || inputDataReferencia.defaultValue;
+        const precisaRecalcular = ultimoResultado.fundos.length > 0
+            && ultimoResultado.data_referencia !== dataSelecionada;
+        avisoReferencia.classList.toggle('hidden', !precisaRecalcular);
+        btnExportarPortfolio.disabled = precisaRecalcular;
+    }
+
+    inputDataReferencia.addEventListener('input', atualizarAvisoReferencia);
 
     function salvarPesosCenarioAtual() {
         if (!cenariosPortfolio[indiceCenarioAtivo]) return;
@@ -619,7 +626,7 @@ document.addEventListener("DOMContentLoaded", () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 fundos: fundos.map(({ cnpj, id_subclasse }) => ({ cnpj, id_subclasse })),
-                data_referencia: dataReferencia,
+                data_referencia: dataReferencia || inputDataReferencia.defaultValue,
             }),
         });
 
@@ -946,8 +953,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function exportarPortfolioExcel() {
-        if (!ultimoResultado.fundos || ultimoResultado.fundos.length === 0) return;
+        if (btnExportarPortfolio.disabled || !ultimoResultado.fundos.length) return;
 
+        const dataReferencia = ultimoResultado.data_referencia;
         showLoader();
         try {
             salvarPesosCenarioAtual();
@@ -963,7 +971,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         })),
                     })),
                     correlacao: ultimoResultado.correlacao,
-                    data_referencia: inputDataReferencia.value,
+                    data_referencia: dataReferencia,
                 }),
             });
 
@@ -976,7 +984,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `portfolio_${inputDataReferencia.value || 'export'}.xlsx`;
+            link.download = `portfolio_${dataReferencia}.xlsx`;
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -1031,7 +1039,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div class="truncate text-sm font-medium" title="${fundo.nome}">${fundo.nome}</div>
                     <div class="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5">${fundo.cnpj}</div>
                 </td>
-                <td class="px-2 py-3 text-right">${formatValue(fundo.rentabilidade_36m)}</td>
+                <td class="px-2 py-3 text-right">
+                    ${formatValue(fundo.rentabilidade_36m)}
+                    <div class="text-[10px] text-gray-500 dark:text-gray-400">Cota até ${formatarDataBR(fundo.data_final)}</div>
+                </td>
                 <td class="px-2 py-3 text-center">${formatVolatilidade(fundo.volatilidade_36m)}</td>
                 <td class="px-2 py-3 text-center">
                     <div class="relative inline-flex items-center">
@@ -1059,7 +1070,6 @@ document.addEventListener("DOMContentLoaded", () => {
             input.addEventListener('input', atualizarSomaPesos);
         });
 
-        contagemResultado.textContent = `${fundosComDados.length} fundo(s) · Referência: ${formatarDataBR(inputDataReferencia.value)}`;
         atualizarSomaPesos();
     }
 
@@ -1109,6 +1119,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ---- Orquestra tabela + correlação a partir do resultado da API ----
 
     function renderizarPortfolio(resultado) {
+        atualizarAvisoReferencia();
         if (!resultado.fundos || resultado.fundos.length === 0) {
             painelResultado.classList.add('hidden');
             painelCorrelacao.classList.add('hidden');
@@ -1118,6 +1129,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (cenariosPortfolio.length === 0) cenariosPortfolio = [{ nome: 'Portfólio 1', pesos: {} }];
+        contagemResultado.textContent = `${resultado.fundos.length} fundo(s) · Referência calculada: ${formatarDataBR(resultado.data_referencia)}`;
         renderizarCenarios();
         renderizarTabelaPortfolio(resultado.fundos);
         renderizarMatrizCorrelacao(resultado.fundos, resultado.correlacao);
