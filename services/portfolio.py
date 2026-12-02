@@ -1,7 +1,9 @@
 import pandas as pd
 from services.volatilidade import calcular_volatilidade_periodo
-from services.cvm import carregar_historico_fundo, carregar_historico_fundos, filtrar_por_subclasse
-from utils.validacoes import obter_data_referencia
+from services.janelas_cotas import carregar_janela_cotas
+
+
+RETORNOS_36_MESES = 756
 
 
 def carregar_historico_36meses(
@@ -9,113 +11,12 @@ def carregar_historico_36meses(
     data_referencia: str | pd.Timestamp | None = None,
     subclasses: dict[str, str | None] | None = None,
 ) -> pd.DataFrame:
-    colunas = ["CNPJ_FUNDO", "DT_COMPTC", "VL_QUOTA", "ID_SUBCLASSE"]
-    if fundos.empty:
-        return pd.DataFrame(columns=colunas)
-
-    cnpjs = fundos["CNPJ_FUNDO"].dropna().astype(str).str.strip().unique().tolist()
-    if not cnpjs:
-        return pd.DataFrame(columns=colunas)
-
-    limite = pd.Timestamp(obter_data_referencia()).normalize()
-    data_final = pd.Timestamp(data_referencia).normalize() if data_referencia is not None else limite
-    data_final = min(data_final, limite)
-    data_inicial = data_final - pd.DateOffset(months=40)
-
-    print(f"Carregando histórico inicial de {data_inicial:%d/%m/%Y} até {data_final:%d/%m/%Y}")
-    print(f"Fundos: {len(cnpjs)}")
-
-    df = carregar_historico_fundos(
-        cnpjs=cnpjs,
-        data_inicial=data_inicial.strftime("%Y-%m-%d"),
-        data_final=data_final.strftime("%Y-%m-%d"),
-        subclasses=subclasses,
+    return carregar_janela_cotas(
+        fundos["CNPJ_FUNDO"].dropna().astype(str).str.strip(),
+        data_referencia,
+        RETORNOS_36_MESES,
+        subclasses,
     )
-
-    if df.empty:
-        df = pd.DataFrame(columns=colunas)
-    else:
-        df = df.copy()
-        df["CNPJ_FUNDO"] = df["CNPJ_FUNDO"].astype(str).str.strip()
-        df["DT_COMPTC"] = pd.to_datetime(df["DT_COMPTC"], errors="coerce")
-        df["VL_QUOTA"] = pd.to_numeric(df["VL_QUOTA"], errors="coerce")
-        df = df.dropna(subset=["CNPJ_FUNDO", "DT_COMPTC", "VL_QUOTA"])
-        df = df[(df["DT_COMPTC"] <= data_final) & (df["VL_QUOTA"] > 0)].copy()
-        df = df.sort_values(["CNPJ_FUNDO", "DT_COMPTC"]).drop_duplicates(["CNPJ_FUNDO", "DT_COMPTC"], keep="last")
-
-    quantidade = df.groupby("CNPJ_FUNDO").size()
-    fundos_incompletos = quantidade[quantidade < 756].index.tolist()
-    fundos_encontrados = set(quantidade.index)
-    fundos_incompletos += [c for c in cnpjs if c not in fundos_encontrados]
-    fundos_incompletos = list(dict.fromkeys(fundos_incompletos))
-
-    print(f"Fundos com 756 ou mais cotas: {(quantidade >= 756).sum()}")
-    print(f"Fundos com menos de 756 cotas: {len(fundos_incompletos)}")
-
-    # Para o Portfólio, fundos novos não precisam de uma varredura desde
-    # 2001: basta obter as cotas existentes nos últimos três anos. A busca
-    # global permanece exclusivamente em `carregar_desde_inicio`, usada pela
-    # comparação no período "Desde o Início".
-    data_inicial_fallback = data_final - pd.DateOffset(years=3)
-    historicos_limitados = []
-    for i, cnpj in enumerate(fundos_incompletos, 1):
-        print(f"\n[{i}/{len(fundos_incompletos)}] Buscando histórico desde {data_inicial_fallback:%d/%m/%Y}: {cnpj}")
-        try:
-            df_inicio = carregar_historico_fundo(
-                cnpj=cnpj,
-                data_inicial=data_inicial_fallback.strftime("%Y-%m-%d"),
-                data_final=data_final.strftime("%Y-%m-%d"),
-                id_subclasse=(subclasses or {}).get(cnpj),
-            )
-            if df_inicio.empty:
-                print(f"  [AVISO] Nenhum histórico encontrado para {cnpj}")
-                continue
-
-            df_inicio = df_inicio.copy()
-            df_inicio["CNPJ_FUNDO"] = df_inicio["CNPJ_FUNDO"].astype(str).str.strip()
-            df_inicio["DT_COMPTC"] = pd.to_datetime(df_inicio["DT_COMPTC"], errors="coerce")
-            df_inicio["VL_QUOTA"] = pd.to_numeric(df_inicio["VL_QUOTA"], errors="coerce")
-            df_inicio = df_inicio.dropna(subset=["CNPJ_FUNDO", "DT_COMPTC", "VL_QUOTA"])
-            df_inicio = df_inicio[(df_inicio["DT_COMPTC"] <= data_final) & (df_inicio["VL_QUOTA"] > 0)].copy()
-            df_inicio = df_inicio.sort_values("DT_COMPTC").drop_duplicates(["CNPJ_FUNDO", "DT_COMPTC"], keep="last")
-
-            if not df_inicio.empty:
-                historicos_limitados.append(df_inicio[colunas])
-                print(f"  [OK] {len(df_inicio)} cotas | {df_inicio['DT_COMPTC'].iloc[0]:%d/%m/%Y} até {df_inicio['DT_COMPTC'].iloc[-1]:%d/%m/%Y}")
-        except Exception as erro:
-            print(f"  [ERRO] Erro ao buscar início do fundo {cnpj}: {erro}")
-
-    if fundos_incompletos and not df.empty:
-        df = df[~df["CNPJ_FUNDO"].isin(fundos_incompletos)].copy()
-
-    if historicos_limitados:
-        df = pd.concat([df, pd.concat(historicos_limitados, ignore_index=True)], ignore_index=True)
-
-    if df.empty:
-        return pd.DataFrame(columns=colunas)
-
-    df = df.sort_values(["CNPJ_FUNDO", "DT_COMPTC"]).drop_duplicates(["CNPJ_FUNDO", "DT_COMPTC"], keep="last")
-
-    # Somente fundos antigos são cortados para 756. Fundos novos mantêm tudo.
-    partes = []
-    for cnpj, grupo in df.groupby("CNPJ_FUNDO", sort=False):
-        grupo = grupo.sort_values("DT_COMPTC")
-        partes.append(grupo.tail(756) if len(grupo) >= 756 else grupo)
-
-    df = pd.concat(partes, ignore_index=True).sort_values(["CNPJ_FUNDO", "DT_COMPTC"]).reset_index(drop=True)
-
-    quantidade_final = df.groupby("CNPJ_FUNDO").size()
-    print(f"\nTotal de registros retornados: {len(df):,}")
-    print(f"Fundos com 756 registros: {(quantidade_final == 756).sum()}")
-    print(f"Fundos com menos de 756 registros: {(quantidade_final < 756).sum()}")
-
-    if (quantidade_final < 756).any():
-        print("\nFundos com histórico menor que 756:")
-        for cnpj, qtd in quantidade_final[quantidade_final < 756].items():
-            grupo = df[df["CNPJ_FUNDO"] == cnpj].sort_values("DT_COMPTC")
-            print(f"  {cnpj}: {qtd} cotas | {grupo['DT_COMPTC'].iloc[0]:%d/%m/%Y} até {grupo['DT_COMPTC'].iloc[-1]:%d/%m/%Y}")
-
-    return df
 
 
 def calcular_correlacao(base_cotas: pd.DataFrame) -> pd.DataFrame:
@@ -155,7 +56,7 @@ def calcular_covariancia(base_cotas: pd.DataFrame, volatilidades: dict[str, floa
             vol_j = volatilidades.get(j)
             peso_j = pesos.get(j, 0.0)
             corr = correlacao.loc[i, j]
-            if vol_i is None or vol_j is None or pd.isna(corr):
+            if pd.isna(vol_i) or pd.isna(vol_j) or pd.isna(corr):
                 covariancia.loc[i, j] = None
                 continue
             covariancia.loc[i, j] = corr * (vol_i / 100) * (vol_j / 100) * peso_i * peso_j
@@ -221,28 +122,17 @@ def portfolio(
 
     resultados = []
     for cnpj in fundos["CNPJ_FUNDO"].dropna().unique():
-        df_fundo = base_cotas[base_cotas["CNPJ_FUNDO"] == cnpj].copy()
-        df_fundo = filtrar_por_subclasse(df_fundo, (subclasses or {}).get(cnpj))
-        if df_fundo.empty:
-            continue
-
-        df_fundo["DT_COMPTC"] = pd.to_datetime(df_fundo["DT_COMPTC"], errors="coerce")
-        df_fundo["VL_QUOTA"] = pd.to_numeric(df_fundo["VL_QUOTA"], errors="coerce")
-        df_fundo = df_fundo.dropna(subset=["DT_COMPTC", "VL_QUOTA"])
-        df_fundo = df_fundo[df_fundo["VL_QUOTA"] > 0]
-        df_fundo = df_fundo.sort_values("DT_COMPTC").drop_duplicates("DT_COMPTC").reset_index(drop=True)
+        df_fundo = base_cotas[base_cotas["CNPJ_FUNDO"] == cnpj]
 
         if len(df_fundo) < 2:
             continue
 
-        # Para fundos antigos, base_cotas já contém somente as últimas 756 cotas.
-        # Para fundos novos, contém TODAS as cotas desde a primeira existência.
         cota_inicial = df_fundo.iloc[0]["VL_QUOTA"]
         cota_final = df_fundo.iloc[-1]["VL_QUOTA"]
         rentabilidade = ((cota_final / cota_inicial) - 1) * 100
 
         # A volatilidade usa exatamente o histórico disponível deste fundo.
-        volatilidade = calcular_volatilidade_periodo(df_fundo, anualizar=True, dias_uteis_ano=252)
+        volatilidade = calcular_volatilidade_periodo(df_fundo) if len(df_fundo) >= 3 else None
 
         qtd = len(df_fundo)
         resultados.append({
@@ -256,8 +146,8 @@ def portfolio(
             "COTA_FINAL": cota_final,
         })
 
-        if qtd < 756:
-            print("\n=== FUNDO COM MENOS DE 756 COTAS ===")
+        if qtd <= RETORNOS_36_MESES:
+            print(f"\n=== FUNDO COM MENOS DE {RETORNOS_36_MESES} RETORNOS ===")
             print(f"CNPJ: {cnpj}")
             print(f"Quantidade: {qtd}")
             print(f"Data inicial: {df_fundo['DT_COMPTC'].iloc[0]:%d/%m/%Y}")
@@ -265,7 +155,8 @@ def portfolio(
             print(f"Cota inicial: {cota_inicial:.8f}")
             print(f"Cota final: {cota_final:.8f}")
             print(f"Rentabilidade: {rentabilidade:.2f}%")
-            print(f"Volatilidade: {volatilidade:.2f}%")
+            if volatilidade is not None:
+                print(f"Volatilidade: {volatilidade:.2f}%")
 
     resultado = pd.DataFrame(resultados)
 

@@ -51,6 +51,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Formatação de cor baseada na rentabilidade
     const formatValue = (val) => {
+        if (val == null) return '<span class="text-gray-400">s/ dados</span>';
         if (val > 0) return `<span class="text-[#00ff88]">+${val}%</span>`;
         if (val < 0) return `<span class="text-[#ff3366]">${val}%</span>`;
         return `<span class="text-gray-400">0.00%</span>`;
@@ -306,6 +307,8 @@ document.addEventListener("DOMContentLoaded", () => {
                         Primeira cota → ${new Date(periodo.data_final + 'T00:00:00').toLocaleDateString('pt-BR')}
                     </div>
                 `;
+            } else if (periodo.tipo === 'padrao') {
+                btn.textContent = periodo.label;
             } else {
                 const dataIni = new Date(periodo.data_inicial + 'T00:00:00');
                 const dataFim = new Date(periodo.data_final + 'T00:00:00');
@@ -342,6 +345,7 @@ document.addEventListener("DOMContentLoaded", () => {
             data_inicial: periodo.data_inicial,
             data_final: periodo.data_final,
             label: periodo.label,
+            dias_uteis: periodo.dias_uteis,
             tipo: periodo.tipo || 'padrao'
         });
 
@@ -421,6 +425,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     let tooltip = '';
                     if (v.tipo === 'desde_inicio' && v.primeira_data) {
                         tooltip = `title="Desde ${v.primeira_data}"`;
+                    } else if (v.tipo === 'padrao' && v.data_inicial) {
+                        tooltip = `title="${v.data_inicial} a ${v.data_final}"`;
                     }
 
                     row += `
@@ -429,6 +435,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                 <span class="rentabilidade font-medium">${valorFormatado}</span>
                                 ${volFormatada}
                             </div>
+                            ${v.tipo === 'padrao' ? `<div class="text-[10px] text-gray-500">${v.qtd_retornos} retornos</div>` : ''}
                         </td>`;
                 });
                 row += '</tr>';

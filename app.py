@@ -474,8 +474,9 @@ def gerar_portfolio():
             "cota_inicial": float(linha["COTA_INICIAL"]),
             "data_final": linha["DATA_FINAL"].strftime("%Y-%m-%d"),
             "cota_final": float(linha["COTA_FINAL"]),
+            "qtd_retornos": int(linha["QTD_DIAS"]) - 1,
             "rentabilidade_36m": round(linha["RENTABILIDADE"], 2),
-            "volatilidade_36m": round(linha["VOLATILIDADE"], 2),
+            "volatilidade_36m": round(linha["VOLATILIDADE"], 2) if pd.notnull(linha["VOLATILIDADE"]) else None,
             "risco_atribuido": (
                 round(linha["RISCO_ATRIBUIDO"], 2)
                 if pd.notnull(linha.get("RISCO_ATRIBUIDO"))
@@ -499,13 +500,13 @@ def gerar_portfolio():
     correlacao_json = (
         # A interface exibe duas casas, mas mantém precisão maior no payload
         # para a covariância exportada não ser reduzida a zero.
-        correlacao.round(10).where(pd.notnull(correlacao), None).to_dict()
+        correlacao.round(10).astype(object).where(pd.notnull(correlacao), None).to_dict()
         if not correlacao.empty else {}
     )
 
     # Matriz de covariância (correlação x volatilidade x peso de cada par)
     covariancia_json = (
-        covariancia.where(pd.notnull(covariancia), None).to_dict()
+        covariancia.astype(object).where(pd.notnull(covariancia), None).to_dict()
         if not covariancia.empty else {}
     )
 

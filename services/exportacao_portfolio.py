@@ -108,6 +108,7 @@ def _montar_aba_portfolio(
         ("Cota inicial (36m)", "cota_inicial", "0.00000000##"),
         ("Data da cota final", "data_final", "dd/mm/yyyy"),
         ("Cota final (referência)", "cota_final", "0.00000000##"),
+        ("Retornos diários", "qtd_retornos", "0"),
     )
     colunas = [
         "CNPJ", "Nome do Fundo", "Rentabilidade (36m)", "Volatilidade (36m)",

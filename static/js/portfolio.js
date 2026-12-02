@@ -1041,7 +1041,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </td>
                 <td class="px-2 py-3 text-right">
                     ${formatValue(fundo.rentabilidade_36m)}
-                    <div class="text-[10px] text-gray-500 dark:text-gray-400">Cota até ${formatarDataBR(fundo.data_final)}</div>
+                    <div class="text-[10px] text-gray-500 dark:text-gray-400" title="De ${formatarDataBR(fundo.data_inicial)} a ${formatarDataBR(fundo.data_final)}">${fundo.qtd_retornos} retornos · até ${formatarDataBR(fundo.data_final)}</div>
                 </td>
                 <td class="px-2 py-3 text-center">${formatVolatilidade(fundo.volatilidade_36m)}</td>
                 <td class="px-2 py-3 text-center">

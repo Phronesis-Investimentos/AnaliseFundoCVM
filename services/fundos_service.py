@@ -1,18 +1,18 @@
-from typing import List, Dict, Any, Iterable, Optional
+from typing import List, Dict, Any, Optional
 import pandas as pd
 import unicodedata
 from services.cvm import (
     carregar_historico_fundo,
-    carregar_cotas_referencia_fundos,
     carregar_fundos_elegiveis_por_cotistas,
     calcular_variacao_periodo,
     filtrar_periodo
 )
 
 from services.nome_fundo import carregar_depara_fundos
+from services.janelas_cotas import carregar_janela_cotas, meses_de_cotas
 from services.volatilidade import calcular_volatilidade_periodo
 from utils.formatadores import formatar_cnpj
-from utils.validacoes import gerar_periodos_padrao, obter_ultimo_mes_completo
+from utils.validacoes import PERIODOS_PADRAO, gerar_periodos_padrao, obter_ultimo_mes_completo
 
 
 PESOS_RANKING_PADRAO = {
@@ -70,26 +70,20 @@ def _periodos_ranking(data_referencia: Optional[str] = None) -> Dict[str, Dict[s
     }
 
 
-def _possui_cotas_referencia(
-    df: pd.DataFrame,
-    periodos: Iterable[Dict[str, str]]
-) -> bool:
-    """Exige uma cota de fechamento em cada mês inicial e final."""
-    if df.empty:
-        return False
+def _rentabilidade_da_janela(cotas):
+    if len(cotas) < 2:
+        return None
+    return (float(cotas["VL_QUOTA"].iloc[-1]) / float(cotas["VL_QUOTA"].iloc[0]) - 1) * 100
 
-    cotas = pd.to_numeric(df["VL_QUOTA"], errors="coerce")
-    # Cota nula, negativa ou ausente torna a rentabilidade indefinida.
-    if cotas.isna().any() or (cotas <= 0).any():
-        return False
 
-    meses_disponiveis = set(df["DT_COMPTC"].dt.to_period("M"))
-    for periodo in periodos:
-        inicio = pd.Period(periodo["data_inicial"], freq="M")
-        fim = pd.Period(periodo["data_final"], freq="M")
-        if inicio not in meses_disponiveis or fim not in meses_disponiveis:
-            return False
-    return True
+def _retornos_periodo_padrao(periodo):
+    if periodo.get("tipo") != "padrao":
+        return None
+    for padrao in PERIODOS_PADRAO:
+        quantidade = padrao["dias_uteis"]
+        if periodo.get("dias_uteis") == quantidade or periodo.get("label") == f'{padrao["nome"]} ({quantidade} du)':
+            return quantidade
+    return None
 
 
 def gerar_ranking_fundos(
@@ -101,7 +95,7 @@ def gerar_ranking_fundos(
 ) -> List[Dict[str, Any]]:
     """Gera o ranking de fundos pela média ponderada de rentabilidades.
 
-    Fundos sem cotas de fechamento para *todos* os cinco períodos são
+    Fundos sem histórico completo para *todos* os cinco períodos são
     excluídos. Antes dos cálculos, considera somente CNPJs únicos com mais
     de 10 cotistas no último mês completo, e opcionalmente filtra por
     categoria ANBIMA ('acoes', 'multimercado' ou 'todos').
@@ -147,15 +141,25 @@ def gerar_ranking_fundos(
     if cadastro.empty:
         return []
     
-    datas_referencia = [periodo["data_inicial"] for periodo in periodos.values()]
-    datas_referencia.append(periodos["60m"]["data_final"])
-    cotas_referencia = carregar_cotas_referencia_fundos(
-        cadastro["CNPJ_FUNDO"].tolist(), datas_referencia
-    )
-    if cotas_referencia.empty:
-        return []
-    cotas_referencia = cotas_referencia.copy()
-    cotas_referencia["DT_COMPTC"] = pd.to_datetime(cotas_referencia["DT_COMPTC"])
+    alvos = {periodo["dias_uteis"]: chave for chave, periodo in periodos.items()}
+    max_retornos = max(alvos)
+    pendentes = set(cadastro["CNPJ_FUNDO"])
+    contagens = {}
+    cotas_por_fundo = {}
+    # A posição zero é a cota final. Guarde apenas ela e as cotas iniciais.
+    posicoes = {0, *alvos}
+    for mes in meses_de_cotas(pendentes, periodos["60m"]["data_final"]):
+        cnpjs = mes["CNPJ_FUNDO"]
+        indices = mes.groupby("CNPJ_FUNDO", sort=False).cumcount() + cnpjs.map(contagens).fillna(0)
+        linhas = mes.loc[indices.isin(posicoes), ["CNPJ_FUNDO", "VL_QUOTA"]].assign(indice=indices)
+        for cnpj, cota, indice in linhas.itertuples(index=False, name=None):
+            cotas_por_fundo.setdefault(cnpj, {})[indice] = float(cota)
+            if indice == max_retornos:
+                pendentes.remove(cnpj)
+        if not pendentes:
+            break
+        for cnpj, quantidade in cnpjs.value_counts().items():
+            contagens[cnpj] = contagens.get(cnpj, 0) + quantidade
 
     resultados = []
     nomes_por_cnpj = cadastro.set_index("CNPJ_FUNDO")["DENOM_SOCIAL"]
@@ -166,24 +170,16 @@ def gerar_ranking_fundos(
         if COLUNA_CLASSE in cadastro.columns
         else None
     )
-    for cnpj, df_fundo in cotas_referencia.groupby("CNPJ_FUNDO", sort=False):
-        if not _possui_cotas_referencia(df_fundo, periodos.values()):
+    for cnpj, cotas in cotas_por_fundo.items():
+        if max_retornos not in cotas:
             continue
 
         registro = {"nome": nomes_por_cnpj.get(cnpj, cnpj), "cnpj": cnpj}
         if tipos_por_cnpj is not None:
             registro["tipo"] = tipos_por_cnpj.get(cnpj, "")
         nota = 0.0
-        for chave, periodo in periodos.items():
-            meses_periodo = {
-                pd.Period(periodo["data_inicial"], freq="M"),
-                pd.Period(periodo["data_final"], freq="M"),
-            }
-            df_periodo = filtrar_periodo(
-                df_fundo[df_fundo["DT_COMPTC"].dt.to_period("M").isin(meses_periodo)],
-                periodo["data_inicial"], periodo["data_final"],
-            )
-            rentabilidade = calcular_variacao_periodo(df_periodo)
+        for quantidade, chave in alvos.items():
+            rentabilidade = (cotas[0] / cotas[quantidade] - 1) * 100
             registro[f"rentabilidade_{chave}"] = float(round(rentabilidade, 2))
             nota += (rentabilidade / 100) * pesos[chave]
 
@@ -201,26 +197,16 @@ def calcular_volatilidade_ranking_fundo(
     cnpj: str,
     data_referencia: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Calcula a volatilidade anualizada de um fundo nos cinco períodos do ranking.
-
-    O ranking em si (gerar_ranking_fundos) só precisa dos fechamentos mensais
-    para calcular rentabilidade, então não carrega a série diária completa.
-    A volatilidade, porém, exige o histórico diário — por isso essa função é
-    separada e só é chamada sob demanda (botão "Ver Volatilidade" de um fundo
-    específico, ou na exportação para Excel), evitando pesar o cálculo do
-    ranking geral.
-    """
+    """Calcula a volatilidade nas mesmas janelas de cotas do ranking."""
     cnpj_formatado = formatar_cnpj(cnpj)
     periodos = _periodos_ranking(data_referencia)
+    maior = periodos["60m"]
+    df = carregar_janela_cotas([cnpj_formatado], maior["data_final"], maior["dias_uteis"])
 
-    data_inicial_geral = min(periodo["data_inicial"] for periodo in periodos.values())
-    data_final_geral = periodos["60m"]["data_final"]
-
-    df = carregar_historico_fundo(cnpj_formatado, data_inicial_geral, data_final_geral)
 
     resultado: Dict[str, Any] = {"cnpj": cnpj_formatado}
     for chave, periodo in periodos.items():
-        df_periodo = filtrar_periodo(df, periodo["data_inicial"], periodo["data_final"])
+        df_periodo = df.tail(periodo["dias_uteis"] + 1)
         resultado[f"volatilidade_{chave}"] = calcular_volatilidade_periodo(df_periodo)
 
     return resultado
@@ -266,7 +252,10 @@ def processar_comparacao_fundos(
     - desde_inicio: Período especial que busca desde a primeira cota do fundo
     """
     # Separa períodos normais do período "Desde o Início"
-    periodos_normais = [p for p in periodos if p.get("tipo") != "desde_inicio"]
+    periodos_normais = [
+        p for p in periodos
+        if p.get("tipo") != "desde_inicio" and _retornos_periodo_padrao(p) is None
+    ]
     periodos_inicio = [p for p in periodos if p.get("tipo") == "desde_inicio"]
 
     # Define o intervalo geral para otimizar downloads (apenas períodos normais)
@@ -298,10 +287,17 @@ def processar_comparacao_fundos(
         cnpj_formatado = formatar_cnpj(cnpj)
 
         variacoes = []
+        janelas_por_data = {}
+        for periodo in periodos:
+            retornos = _retornos_periodo_padrao(periodo)
+            if retornos is not None:
+                fim = periodo["data_final"]
+                janelas_por_data[fim] = max(retornos, janelas_por_data.get(fim, 0))
+        cotas_por_data = {
+            fim: carregar_janela_cotas([cnpj_formatado], fim, retornos, {cnpj_formatado: id_subclasse})
+            for fim, retornos in janelas_por_data.items()
+        }
 
-        # ==========================================
-        # Processa períodos normais (12m, 24m, 36m, 48m, 60m)
-        # ==========================================
         if periodos_normais and data_inicial_geral:
             print(f"\n[INFO] Processando períodos normais para {nome}")
 
@@ -313,7 +309,23 @@ def processar_comparacao_fundos(
                 id_subclasse=id_subclasse,
             )
 
-            for periodo in periodos_normais:
+        for periodo in periodos:
+            if periodo.get("tipo") == "desde_inicio":
+                continue
+            retornos = _retornos_periodo_padrao(periodo)
+            if retornos is not None:
+                cotas = cotas_por_data[periodo["data_final"]].tail(retornos + 1)
+                rentabilidade = _rentabilidade_da_janela(cotas)
+                variacoes.append({
+                    "data_inicial": None if cotas.empty else cotas["DT_COMPTC"].iloc[0].strftime("%Y-%m-%d"),
+                    "data_final": None if cotas.empty else cotas["DT_COMPTC"].iloc[-1].strftime("%Y-%m-%d"),
+                    "label": periodo.get("label", ""),
+                    "variacao_percentual": None if rentabilidade is None else round(rentabilidade, 2),
+                    "volatilidade_percentual": calcular_volatilidade_periodo(cotas) if len(cotas) >= 3 else None,
+                    "qtd_retornos": max(len(cotas) - 1, 0),
+                    "tipo": "padrao",
+                })
+            else:
                 df_periodo = filtrar_periodo(
                     df,
                     periodo["data_inicial"],
@@ -415,10 +427,7 @@ def processar_comparacao_fundos(
             "id_subclasse": id_subclasse,
             "variacoes": variacoes
         })
-        
-        periodos_processados = periodos_normais + periodos_inicio
-
     return {
-        "periodos": periodos_processados,
+        "periodos": [p for p in periodos if p.get("tipo") != "desde_inicio"] + periodos_inicio,
         "fundos": resultado_fundos
     }
